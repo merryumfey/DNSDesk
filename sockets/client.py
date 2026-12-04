@@ -4,19 +4,21 @@
 
 import socket
 import json
+import argparse
 
-SERVER_IP = "127.0.0.1"
-SERVER_PORT = 9000
+# ============================================================================================================================
+#                                                   SEND_REQUEST
+# ============================================================================================================================
 
 # domain contains server's domain, and ip is the client's ip 
-def send_request(action, domain = "", ip = ""):
+def send_request(host, port, action, domain = "", ip = ""):
 
     # creating an IPv4, TCP socket
     client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
     try:
         # connect to the server (tuple argument)
-        client.connect((SERVER_IP, SERVER_PORT))
+        client.connect((host, port))
 
         # create request dict which we will convert to json
         request = {
@@ -38,7 +40,11 @@ def send_request(action, domain = "", ip = ""):
         response = json.loads(raw_reply)
 
         # print response
-        print(f"[{action}] {domain} -> {response}")
+        print(f"RESPONSE RECEIVED FROM {host}:{port}")
+        print(f"Status: {response['status']}")
+        print(f"Message: {response['message']}")
+        print(f"IP: {response['ip']}")
+        print()
 
     except ConnectionRefusedError:
         print("Error: Could not connect. Make sure server.py is running first!")
@@ -49,8 +55,13 @@ def send_request(action, domain = "", ip = ""):
 
 
 if __name__ == "__main__":
-    print("--- Running Phase 1 DNS Socket Tests ---")
-    send_request("REGISTER", "portal.itu.edu.pk", "10.0.0.5")
-    send_request("RESOLVE", "portal.itu.edu.pk")
-    send_request("RESOLVE", "unknown.itu.edu.pk")
-    send_request("DELETE", "portal.itu.edu.pk")
+
+    parser = argparse.ArgumentParser(description = "DNS Socket Client")
+    parser.add_argument("--host", default = "127.0.0.1", help = "Server IP to connect to")
+    parser.add_argument("--port", type = int, default = 9000, help = "Server port")
+    parser.add_argument("--action", required = True, help = "REGISTER, RESOLVE, or DELETE")
+    parser.add_argument("--domain", default = "", help = "Domain name")
+    parser.add_argument("--ip", default = "", help = "IP to register (REGISTER only)")
+    args = parser.parse_args()
+
+    send_request(args.host, args.port, args.action, args.domain, args.ip)

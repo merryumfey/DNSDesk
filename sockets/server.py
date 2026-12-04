@@ -4,9 +4,7 @@
 
 import socket
 import json
-
-SERVER_IP = "0.0.0.0"   # listen on all interfaces (localhost + LAN)
-SERVER_PORT = 9000
+import argparse
 
 # In-memory DNS "database"
 dns_records = {}
@@ -68,7 +66,8 @@ def handle_request(request):
 #                                                   MAIN SERVER LOOP
 # ============================================================================================================================
 
-def main():
+def main(host, port):
+
     # create IPv4, TCP socket
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
@@ -85,20 +84,20 @@ def main():
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
     # bind to socket (IP:port) - meaning give this socket a specific address for identification
-    server.bind((SERVER_IP, SERVER_PORT))
+    server.bind((host, port))
 
     # start listening (backlog of 5 pending connections)
     # backlog is the max number of UNACCEPTED connections the OS will queue before accepting new ones
     server.listen(5)
 
-    print(f"DNS Socket Server listening on {SERVER_IP}:{SERVER_PORT}")
+    print(f"DNS Socket Server listening on {host}:{port}\n")
 
     # LOOP 
     while True:
 
         # accept a new client connection
         client_socket, client_address = server.accept()
-        print(f"Connected by {client_address}")
+        print(f"Connected by {client_address[0]}:{client_address[1]}\n")
 
         try:
             # read up to 4096 bytes
@@ -106,6 +105,17 @@ def main():
 
             # parse JSON string to Python dict
             request = json.loads(raw_request)
+
+            # client_socket ip and port
+            server_ip, server_port = client_socket.getsockname()
+
+            # print
+            print(f"REQUEST RECEIVED ON {server_ip}:{server_port}")
+            print(f"From: {client_address[0]}:{client_address[1]}")
+            print(f"Action: {request.get('action', '')}")
+            print(f"Domain: {request.get('domain', '')}")
+            print(f"IP: {request.get('ip', '')}")
+            print()
 
             # process the request
             response = handle_request(request)
@@ -127,4 +137,10 @@ def main():
 # ============================================================================================================================
 
 if __name__ == "__main__":
-    main()
+
+    parser = argparse.ArgumentParser(description = "DNS Socket Server")
+    parser.add_argument("--host", default = "0.0.0.0", help = "IP to bind to")
+    parser.add_argument("--port", type = int, default = 9000, help = "Port to listen on")
+    args = parser.parse_args()
+
+    main(args.host, args.port)
