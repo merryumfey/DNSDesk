@@ -300,56 +300,75 @@ def list_users(admin: dict = Depends(require_admin)):
     return ok(all_users)
 
 # ============================================================================================================================
-#  TO BE DONE HERE ONNNN
+#                                   PROTECTED CRUD RECORDS ROUTES (Fernet-encrypted phone)
 # ============================================================================================================================
 
-# --- Protected CRUD Records Routes (Fernet-encrypted phone) ---
-
+# get all user records
 @app.get("/api/v1/records")
 def get_records(user: dict = Depends(get_current_user)):
     result = [
-        {"id": r["id"], "name": r["name"], "phone": decrypt_text(r["encrypted_phone"])}
-        for r in records_db.values()
+        {"id": record["id"], "name": record["name"], "phone": decrypt_text(record["encrypted_phone"])}
+        for record in records_db.values()
     ]
+
     return ok(result)
 
-
+# get a specific user record
 @app.get("/api/v1/records/{record_id}")
 def get_record(record_id: int, user: dict = Depends(get_current_user)):
-    r = records_db.get(record_id)
-    if not r:
-        return err("Record not found", status_code=404)
-    return ok({"id": r["id"], "name": r["name"], "phone": decrypt_text(r["encrypted_phone"])})
+    record = records_db.get(record_id)
+    if not record:
+        return err("Record not found", status_code = 404)
+    
+    return ok({"id": record["id"], "name": record["name"], "phone": decrypt_text(record["encrypted_phone"])})
 
-
+# create a record
 @app.post("/api/v1/records")
 def create_record(body: RecordCreate, user: dict = Depends(get_current_user)):
-    global next_record_id
-    rec = {
+
+    global next_record_id           # refers to the global variable declared at the top
+
+    # make it
+    record = {
         "id": next_record_id,
         "name": body.name,
         "encrypted_phone": encrypt_text(body.phone),
     }
-    records_db[next_record_id] = rec
+
+    # put in db
+    records_db[next_record_id] = record
+
+    # update
     next_record_id += 1
-    return ok({"id": rec["id"], "name": rec["name"], "phone": body.phone}, status_code=201)
 
+    # return
+    return ok({"id": record["id"], "name": record["name"], "phone": body.phone}, status_code = 201)
 
+# update a record
 @app.patch("/api/v1/records/{record_id}")
 def update_record(record_id: int, body: RecordUpdate, user: dict = Depends(get_current_user)):
-    r = records_db.get(record_id)
-    if not r:
-        return err("Record not found", status_code=404)
+    # get the record
+    record = records_db.get(record_id)
+
+    # if not found
+    if not record:
+        return err("Record not found", status_code = 404)
+    # change name
     if body.name is not None:
-        r["name"] = body.name
+        record["name"] = body.name
+    # change phone
     if body.phone is not None:
-        r["encrypted_phone"] = encrypt_text(body.phone)
-    return ok({"id": r["id"], "name": r["name"], "phone": decrypt_text(r["encrypted_phone"])})
+        record["encrypted_phone"] = encrypt_text(body.phone)
+    # return
+    return ok({"id": record["id"], "name": record["name"], "phone": decrypt_text(record["encrypted_phone"])})
 
-
+# delete a record
 @app.delete("/api/v1/records/{record_id}")
 def delete_record(record_id: int, user: dict = Depends(get_current_user)):
+    # if the record isn't found
     if record_id not in records_db:
-        return err("Record not found", status_code=404)
+        return err("Record not found", status_code = 404)
+    # delete
     del records_db[record_id]
+    
     return ok({"deleted_id": record_id})
