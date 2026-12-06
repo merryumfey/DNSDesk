@@ -1,5 +1,5 @@
 # ============================================================================================================================
-#                                                        IMPORTS
+#                                                      DNSDesk API 
 # ============================================================================================================================
 
 import os                                                               # for environment variables
@@ -19,7 +19,17 @@ from fastapi.exceptions import RequestValidationError
 # reads your  .env  file and loads those variables into  os.environ 
 from dotenv import load_dotenv
 
-from schemas import SignupInput, LoginInput, ChangePasswordInput, RecordCreate, RecordUpdate
+# Optional
+from typing import Optional
+
+# user records & DNS records classes
+from schemas import (
+    SignupInput, LoginInput, ChangePasswordInput,
+    UserRecordCreate, UserRecordUpdate,
+    DNSRecordCreate, DNSRecordLookup, DNSRecordUpdate, DNSRecordDelete,
+)
+
+#
 from security import (
     hash_password,
     verify_password,
@@ -28,6 +38,21 @@ from security import (
     encrypt_text,
     decrypt_text,
 )
+
+# FOR DATABASE INTEGRATION
+# select builds database queries in Python
+# text wraps a raw SQL string so SQLAlchemy accepts it
+from sqlalchemy import select, text
+# the type of the object that holds one conversation with the database
+from sqlalchemy.orm import Session
+# functions
+from database import get_db, engine
+
+# gives you  models.User ,  models.DNSRecord  and so on
+import models
+# error
+from sqlalchemy.exc import IntegrityError
+
 
 # ============================================================================================================================
 #                                                    SETUP & CONFIGURATION
@@ -48,10 +73,16 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 #                                                   PostgreSQL DATABASE
 # ============================================================================================================================
 
-# Temporary in-memory storage until partner connects PostgreSQL (database.py & models.py)
-users_db: dict[str, dict] = {}
-records_db: dict[int, dict] = {}
-next_record_id = 1
+
+# ============================================================================================================================
+#                                       HELPER to get user email from the database 
+# ============================================================================================================================
+
+def get_user_by_email(db: Session, email: str):
+    # select(models.User) means “get rows from the  users  table”
+    # .where(models.User.email == email)  is the filter, like  WHERE email = '...'  in SQL
+    # db.scalar(...) runs the query and returns the first matching `User` object, or `None` if nothing matches
+    return db.scalar(select(models.User).where(models.User.email == email))
 
 # ============================================================================================================================
 #                                           HELPERS for consistent JSON format
@@ -70,7 +101,7 @@ def err(message: str, status_code: int = 400):
     return JSONResponse(status_code = status_code, content = {"success": False, "data": None, "error": message})
 
 # ============================================================================================================================
-#                                        ------ SYNTAX & EXPLANATION ------
+#                                          ------ SYNTAX & EXPLANATION ------
 # ============================================================================================================================
 
 """
@@ -138,7 +169,7 @@ JWT signature = HMAC, which is “hash the data, but mix in a secret key only th
 # ============================================================================================================================
 
 # Dependency 01: verify JWT cookie on protected routes (401 if missing/expired)
-def get_current_user(request: Request) -> dict:
+def get_current_user(request: Request, db: Session = Depends(get_db)) -> dict:
 
     # get token
     token = request.cookies.get("token")
@@ -154,8 +185,20 @@ def get_current_user(request: Request) -> dict:
     if not payload:
         raise HTTPException(status_code = 401, detail = "Invalid or expired token")
 
-    # return user info
-    return payload
+    # get the payload aka user info & exp
+    payload = decode_token(token)
+
+    # if expired
+    if not payload:
+        raise HTTPException(status_code = 401, detail = "Invalid or expired token")
+
+    # make sure this user still exists in the database
+    db_user = get_user_by_email(db, payload["sub"])
+    if not db_user:
+        raise HTTPException(status_code = 401, detail = "User no longer exists")
+
+    # return fresh info from the database, not from the token
+    return {"sub": db_user.email, "role": db_user.role, "id": db_user.id}
 
 # Dependency 02: require admin role (403 if regular user)
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
@@ -163,7 +206,6 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
         raise HTTPException(status_code=403, detail="Admin access required")
     
     return user
-
 
 # ============================================================================================================================
 #                                                     DIAGNOSTIC ROUTES
@@ -175,17 +217,11 @@ def health():
     db_connected = False
 
     try:
-        import psycopg2         # lets your code talk to a PostgreSQL database
+        # open a connection through the same engine the app uses, run a trivial query, then close it
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        db_connected = True
 
-        # get the db url
-        db_url = os.getenv("DATABASE_URL", "")   
-        # if db url is found
-        if db_url:
-            # if not connected withing the timeout, it raises an OperationalError exception
-            connection = psycopg2.connect(db_url, connect_timeout = 2)
-            connection.close()
-            db_connected = True
-        
     except Exception:
         db_connected = False
 
@@ -211,47 +247,50 @@ def whoami(request: Request):
         "connection": "local" if is_local else "remote",
     })
 
-
 # ============================================================================================================================
 #                                                   AUTHENTICATION ROUTES
 # ============================================================================================================================
 
 # SIGNUP (400 Bad Request aka Client-side error)
 @app.post("/api/v1/auth/signup")
-def signup(body: SignupInput):
+def signup(body: SignupInput, db: Session = Depends(get_db)):
 
     # check if the user is already registered
-    if body.email in users_db:
+    if get_user_by_email(db, body.email):
         return err("Email already registered", status_code = 400)
 
     # set role
     role = "admin" if body.email.lower() == ADMIN_EMAIL.lower() else "user"
 
-    # add to the db
-    users_db[body.email] = {
-        "email": body.email,
-        "hashed_password": hash_password(body.password),
-        "role": role,
-    }
+    # build a User row (not saved yet)
+    new_user = models.User(
+        email = body.email,
+        hashed_password = hash_password(body.password),
+        role = role,
+    )
+
+    # stage it, then save it permanently
+    db.add(new_user)
+    db.commit()
 
     # return success (201 Created)
-    return ok({"email": body.email, "role": role}, status_code = 201)
+    return ok({"email": new_user.email, "role": new_user.role}, status_code = 201)
 
 # LOGIN (401 Unauthorized)
 @app.post("/api/v1/auth/login")
-def login(body: LoginInput):
+def login(body: LoginInput, db: Session = Depends(get_db)):
 
-    # get user
-    user = users_db.get(body.email)
+    # get user from the database
+    user = get_user_by_email(db, body.email)
 
     # if user isn't found or the password doesn't match
-    if not user or not verify_password(body.password, user["hashed_password"]):
+    if not user or not verify_password(body.password, user.hashed_password):
         return err("Invalid email or password", status_code = 401)
 
     # create a new token
-    token = create_token(user["email"], user["role"])
+    token = create_token(user.email, user.role)
     # create response data dict (Response class)
-    response = ok({"email": user["email"], "role": user["role"]})
+    response = ok({"email": user.email, "role": user.role})
     # set_cookie method belongs to the Response object
     response.set_cookie(
         key = "token",
@@ -273,14 +312,19 @@ def logout():
 # CHANGE PASSWORD
 # Depends is a FastAPI class (a special tool) that tells FastAPI: “run this function first, and give me its result"
 @app.post("/api/v1/auth/change-password")
-def change_password(body: ChangePasswordInput, user: dict = Depends(get_current_user)):
-    # get user's email address
-    db_user = users_db.get(user["sub"])
+def change_password(body: ChangePasswordInput, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+
+    # find the logged-in user in the database (the token's "sub" is the email)
+    db_user = get_user_by_email(db, user["sub"])
+
     # if not found or if the password doesn't match
-    if not db_user or not verify_password(body.old_password, db_user["hashed_password"]):
+    if not db_user or not verify_password(body.old_password, db_user.hashed_password):
         return err("Current password is incorrect", status_code = 400)
+
     # update password
-    db_user["hashed_password"] = hash_password(body.new_password)
+    db_user.hashed_password = hash_password(body.new_password)
+    db.commit()
+
     # return success
     return ok({"message": "Password updated"})
 
@@ -295,8 +339,9 @@ def me(user: dict = Depends(get_current_user)):
 
 # ALL USERS
 @app.get("/api/v1/admin/users")
-def list_users(admin: dict = Depends(require_admin)):
-    all_users = [{"email": user["email"], "role": user["role"]} for user in users_db.values()]
+def list_users(admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    users = db.scalars(select(models.User)).all()
+    all_users = [{"email": user.email, "role": user.role} for user in users]
     return ok(all_users)
 
 # ============================================================================================================================
@@ -305,70 +350,266 @@ def list_users(admin: dict = Depends(require_admin)):
 
 # get all user records
 @app.get("/api/v1/records")
-def get_records(user: dict = Depends(get_current_user)):
+def get_user_records(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    records = db.scalars(select(models.UserRecord).order_by(models.UserRecord.id)).all()
+
     result = [
-        {"id": record["id"], "name": record["name"], "phone": decrypt_text(record["encrypted_phone"])}
-        for record in records_db.values()
+        {"id": record.id, "name": record.name, "phone": decrypt_text(record.encrypted_phone)}
+        for record in records
     ]
 
     return ok(result)
 
 # get a specific user record
 @app.get("/api/v1/records/{record_id}")
-def get_record(record_id: int, user: dict = Depends(get_current_user)):
-    record = records_db.get(record_id)
+def get_user_record(record_id: int, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    record = db.get(models.UserRecord, record_id)
     if not record:
         return err("Record not found", status_code = 404)
-    
-    return ok({"id": record["id"], "name": record["name"], "phone": decrypt_text(record["encrypted_phone"])})
+
+    return ok({"id": record.id, "name": record.name, "phone": decrypt_text(record.encrypted_phone)})
 
 # create a record
 @app.post("/api/v1/records")
-def create_record(body: RecordCreate, user: dict = Depends(get_current_user)):
+def create_user_record(body: UserRecordCreate, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
 
-    global next_record_id           # refers to the global variable declared at the top
+    # build a row; the phone is encrypted before it reaches the database
+    record = models.UserRecord(
+        name = body.name,
+        encrypted_phone = encrypt_text(body.phone),
+        owner_id = user["id"],
+    )
 
-    # make it
-    record = {
-        "id": next_record_id,
-        "name": body.name,
-        "encrypted_phone": encrypt_text(body.phone),
-    }
+    # stage it, then save it permanently
+    db.add(record)
+    db.commit()
 
-    # put in db
-    records_db[next_record_id] = record
-
-    # update
-    next_record_id += 1
-
-    # return
-    return ok({"id": record["id"], "name": record["name"], "phone": body.phone}, status_code = 201)
+    # return the plain phone the user sent, never the encrypted one
+    return ok({"id": record.id, "name": record.name, "phone": body.phone}, status_code = 201)
 
 # update a record
 @app.patch("/api/v1/records/{record_id}")
-def update_record(record_id: int, body: RecordUpdate, user: dict = Depends(get_current_user)):
+def update_user_record(record_id: int, body: UserRecordUpdate, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     # get the record
-    record = records_db.get(record_id)
+    record = db.get(models.UserRecord, record_id)
 
     # if not found
     if not record:
         return err("Record not found", status_code = 404)
+
+    # only the owner or an admin
+    if user["role"] != "admin" and record.owner_id != user["id"]:
+        return err("You can only modify your own records", status_code = 403)
+
     # change name
     if body.name is not None:
-        record["name"] = body.name
+        record.name = body.name
     # change phone
     if body.phone is not None:
-        record["encrypted_phone"] = encrypt_text(body.phone)
+        record.encrypted_phone = encrypt_text(body.phone)
+
+    db.commit()
+
     # return
-    return ok({"id": record["id"], "name": record["name"], "phone": decrypt_text(record["encrypted_phone"])})
+    return ok({"id": record.id, "name": record.name, "phone": decrypt_text(record.encrypted_phone)})
 
 # delete a record
 @app.delete("/api/v1/records/{record_id}")
-def delete_record(record_id: int, user: dict = Depends(get_current_user)):
+def delete_user_record(record_id: int, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    # get record
+    record = db.get(models.UserRecord, record_id)
+
     # if the record isn't found
-    if record_id not in records_db:
+    if not record:
         return err("Record not found", status_code = 404)
-    # delete
-    del records_db[record_id]
-    
+
+    # only the owner or an admin
+    if user["role"] != "admin" and record.owner_id != user["id"]:
+        return err("You can only delete your own records", status_code = 403)
+
+    db.delete(record)
+    db.commit()
+
     return ok({"deleted_id": record_id})
+
+# ============================================================================================================================
+#                                                       DNS HELPERS
+# ============================================================================================================================
+
+# the owner or an admin may change a record
+def can_modify(user: dict, record: models.DNSRecord) -> bool:
+    return user.get("role") == "admin" or record.owner_id == user["id"]
+
+# a name can't have a CNAME and other records at the same time, and exact duplicates are not allowed
+def dns_conflict(db: Session, name: str, rtype: str, value: str, ignore_id: Optional[int] = None):
+
+    # start with: all records that have this name
+    query = select(models.DNSRecord).where(models.DNSRecord.name == name)
+
+    # when editing a record, leave that record out of the comparison
+    if ignore_id is not None:
+        query = query.where(models.DNSRecord.id != ignore_id)
+
+    # compare the new record against each existing one
+    for rec in db.scalars(query).all():
+        # if type and value match, record already exists
+        if rec.type == rtype and rec.value == value:
+            return "This exact record already exists"
+        # a CNAME can't share a name with anything else
+        if rtype == "CNAME" or rec.type == "CNAME":
+            return "A CNAME cannot share a name with other records"
+
+    # no conflict
+    return None
+
+# turn a DNSRecord row into a plain dictionary that can be sent as JSON
+def dns_to_dict(record: models.DNSRecord) -> dict:
+    return {
+        "id": record.id,
+        "name": record.name,
+        "type": record.type,
+        "value": record.value,
+        "ttl": record.ttl,
+        "priority": record.priority,
+        "owner_id": record.owner_id,
+    }
+
+# ============================================================================================================================
+#                                                       DNS RECORDS
+# ============================================================================================================================
+
+# INPUT: create a record
+@app.post("/api/v1/dns/records")
+def create_dns_record(body: DNSRecordCreate, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+
+    # check duplicates / CNAME clash
+    conflict = dns_conflict(db, body.name, body.type, body.value)
+    if conflict:
+        return err(conflict, status_code = 400)
+
+    # build the row (model_dump() gives name, type, value, ttl, priority)
+    record = models.DNSRecord(**body.model_dump(), owner_id = user["id"])
+
+    try:
+        db.add(record)
+        db.commit()
+    except IntegrityError:
+        # two identical requests arrived at once; the database's unique rule stopped the second
+        db.rollback()
+        return err("This exact record already exists", status_code = 400)
+
+    return ok(dns_to_dict(record), status_code = 201)
+
+# list all DNS records (so the client can see ids)
+@app.get("/api/v1/dns/records")
+def list_dns_records(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    records = db.scalars(select(models.DNSRecord).order_by(models.DNSRecord.id)).all()
+    return ok([dns_to_dict(record) for record in records])
+
+# get one DNS record by id
+@app.get("/api/v1/dns/records/{record_id}")
+def get_dns_record(record_id: int, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    record = db.get(models.DNSRecord, record_id)
+    if not record:
+        return err("DNS record not found", status_code = 404)
+
+    return ok(dns_to_dict(record))
+
+# LOOKUP: forward, typed, reverse
+# ?name=example.com            -> forward
+# ?name=example.com&type=MX    -> typed
+# ?ip=93.184.216.34            -> reverse
+@app.get("/api/v1/dns/resolve")
+def resolve_dns(query: DNSRecordLookup = Depends(), user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+
+    stmt = select(models.DNSRecord)
+
+    if query.kind == "reverse":
+        # which names point at this IP (only A / AAAA hold IPs)
+        stmt = stmt.where(models.DNSRecord.type.in_(["A", "AAAA"]), models.DNSRecord.value == query.ip)
+
+    elif query.kind == "typed":
+        stmt = stmt.where(models.DNSRecord.name == query.name, models.DNSRecord.type == query.type)
+
+    else:
+        # forward: name -> IP
+        stmt = stmt.where(models.DNSRecord.name == query.name, models.DNSRecord.type.in_(["A", "AAAA"]))
+
+    matches = db.scalars(stmt.order_by(models.DNSRecord.id)).all()
+
+    if not matches:
+        return err("No matching DNS records", status_code = 404)
+
+    return ok({"kind": query.kind, "answers": [dns_to_dict(record) for record in matches]})
+
+# MODIFICATION: change some fields of one record
+@app.patch("/api/v1/dns/records/{record_id}")
+def update_dns_record(record_id: int, body: DNSRecordUpdate, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+
+    # get the record
+    current = db.get(models.DNSRecord, record_id)
+
+    if not current:
+        return err("DNS record not found", status_code = 404)
+
+    # only the owner or an admin
+    if not can_modify(user, current):
+        return err("You can only modify your own records", status_code = 403)
+
+    changes = body.model_dump(exclude_unset = True)
+
+    merged = {**current, **changes}
+    merged.pop("id")
+    merged.pop("owner")
+
+    # if it stops being MX, its old priority must go
+    if merged["type"] != "MX" and "priority" not in changes:
+        merged["priority"] = None
+
+    # run every DNS rule again on the merged result
+    try:
+        updated = DNSRecordCreate(**merged)
+    except ValueError:
+        return err("Invalid DNS record", status_code = 400)
+
+    # check duplicates / CNAME clash (ignoring itself)
+    conflict = dns_conflict(db, updated.name, updated.type, updated.value, ignore_id = record_id)
+    if conflict:
+        return err(conflict, status_code = 400)
+
+    # save: copy each validated field onto the row
+    for field, value in updated.model_dump().items():
+        setattr(current, field, value)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        # the database's unique rule caught a duplicate that slipped through
+        db.rollback()
+        return err("This exact record already exists", status_code = 400)
+
+    return ok(dns_to_dict(current))
+
+# DELETION: remove one record
+@app.delete("/api/v1/dns/records/{record_id}")
+def delete_dns_record(record_id: int, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+
+    try:
+        target = DNSRecordDelete(id = record_id)
+    except ValueError:
+        return err("Invalid record id", status_code = 400)
+
+    # look the record up by its id
+    record = db.get(models.DNSRecord, target.id)
+    if not record:
+        return err("DNS record not found", status_code = 404)
+
+    # only the owner or an admin
+    if not can_modify(user, record):
+        return err("You can only delete your own records", status_code = 403)
+
+    db.delete(record)
+    db.commit()
+
+    return ok({"deleted_id": target.id})
+
