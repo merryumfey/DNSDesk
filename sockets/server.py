@@ -13,18 +13,19 @@ dns_records = {}
 #                                               HELPER: Build Response
 # ============================================================================================================================
 
-def make_response(status, message = "", ip = ""):
+def make_response(status, message = "", ip = "", connection = ""):
     return {
         "status": status,
         "message": message,
-        "ip": ip
+        "ip": ip,
+        "connection": connection
     }
 
 # ============================================================================================================================
 #                                                   HANDLE_REQUEST
 # ============================================================================================================================
 
-def handle_request(request):
+def handle_request(request, connection):
 
     # extract
     action = request.get("action", "")
@@ -39,28 +40,28 @@ def handle_request(request):
         # otherwise register
         dns_records[domain] = ip
         # and return response
-        return make_response("ok", f"Registered {domain} -> {ip}", ip)
+        return make_response("ok", f"Registered {domain} -> {ip}", ip, connection)
 
     # RESOLVE record
     elif action == "RESOLVE":
         # if domain is found in the db, resolve and respond
         if domain in dns_records:
-            return make_response("ok", f"Resolved {domain}", dns_records[domain])
+            return make_response("ok", f"Resolved {domain}", dns_records[domain], connection)
         # else error
-        return make_response("error", f"Domain {domain} not found")
+        return make_response("error", f"Domain {domain} not found,", connection)
 
     # DELETE record
     elif action == "DELETE":
         # if domain is found in db, delete it and respond
         if domain in dns_records:
             del dns_records[domain]
-            return make_response("ok", f"Deleted {domain}")
+            return make_response("ok", f"Deleted {domain}", connection)
         # else error
-        return make_response("error", f"Domain {domain} not found")
+        return make_response("error", f"Domain {domain} not found", connection)
 
     # some other action
     else:
-        return make_response("error", f"Unknown action: {action}")
+        return make_response("error", f"Unknown action: {action}", connection)
 
 # ============================================================================================================================
 #                                                   MAIN SERVER LOOP
@@ -109,16 +110,24 @@ def main(host, port):
             # client_socket ip and port
             server_ip, server_port = client_socket.getsockname()
 
+            # LOCAL if client is on loopback or is the server's own IP, otherwise REMOTE
+            client_ip = client_address[0]
+            if client_ip == "127.0.0.1" or client_ip == server_ip:
+                connection = "LOCAL"
+            else:
+                connection = "REMOTE"
+
             # print
             print(f"REQUEST RECEIVED ON {server_ip}:{server_port}")
             print(f"From: {client_address[0]}:{client_address[1]}")
             print(f"Action: {request.get('action', '')}")
             print(f"Domain: {request.get('domain', '')}")
             print(f"IP: {request.get('ip', '')}")
+            print(f"Connection: {connection}")
             print()
 
             # process the request
-            response = handle_request(request)
+            response = handle_request(request, connection)
 
             # convert dict to JSON string, then to bytes, then send ALL back to client
             client_socket.sendall(json.dumps(response).encode("utf-8"))

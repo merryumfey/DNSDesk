@@ -44,6 +44,7 @@ def send_request(host, port, action, domain = "", ip = ""):
         print(f"Status: {response['status']}")
         print(f"Message: {response['message']}")
         print(f"IP: {response['ip']}")
+        print(f"Connection: {response['connection']}")
         print()
 
     except ConnectionRefusedError:
