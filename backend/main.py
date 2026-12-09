@@ -29,7 +29,7 @@ from schemas import (
     DNSRecordCreate, DNSRecordLookup, DNSRecordUpdate, DNSRecordDelete,
 )
 
-#
+# security
 from security import (
     hash_password,
     verify_password,
@@ -211,6 +211,11 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
 #                                                     DIAGNOSTIC ROUTES
 # ============================================================================================================================
 
+# the frontend will use this to tell which records are the logged in user's
+@app.get("/api/v1/auth/me")
+def me(user: dict = Depends(get_current_user)):
+    return ok({"id": user["id"], "email": user["sub"], "role": user["role"]})
+
 # checking if DB is reachable
 @app.get("/api/v1/health")
 def health():
@@ -340,9 +345,33 @@ def me(user: dict = Depends(get_current_user)):
 # ALL USERS
 @app.get("/api/v1/admin/users")
 def list_users(admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
-    users = db.scalars(select(models.User)).all()
-    all_users = [{"email": user.email, "role": user.role} for user in users]
+    users = db.scalars(select(models.User).order_by(models.User.id)).all()
+    all_users = [{"id": user.id, "email": user.email, "role": user.role} for user in users]
     return ok(all_users)
+
+# DELETE A USER (admin only), together with everything they own
+@app.delete("/api/v1/admin/users/{user_id}")
+def delete_user(user_id: int, admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
+
+    # find the user
+    target = db.get(models.User, user_id)
+    if not target:
+        return err("User not found", status_code = 404)
+
+    # an admin can't delete their own account (they would lock themselves out)
+    if target.id == admin["id"]:
+        return err("You cannot delete your own account", status_code = 400)
+
+    # a user's records point at them, so the records must be deleted first
+    for record in db.scalars(select(models.UserRecord).where(models.UserRecord.owner_id == target.id)).all():
+        db.delete(record)
+    for record in db.scalars(select(models.DNSRecord).where(models.DNSRecord.owner_id == target.id)).all():
+        db.delete(record)
+
+    db.delete(target)
+    db.commit()
+
+    return ok({"deleted_id": user_id})
 
 # ============================================================================================================================
 #                                   PROTECTED CRUD RECORDS ROUTES (Fernet-encrypted phone)
@@ -351,10 +380,16 @@ def list_users(admin: dict = Depends(require_admin), db: Session = Depends(get_d
 # get all user records
 @app.get("/api/v1/records")
 def get_user_records(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
-    records = db.scalars(select(models.UserRecord).order_by(models.UserRecord.id)).all()
+    query = select(models.UserRecord).order_by(models.UserRecord.id)
+
+    # normal users only see their own records, an admin sees everyone's
+    if user["role"] != "admin":
+        query = query.where(models.UserRecord.owner_id == user["id"])
+
+    records = db.scalars(query).all()
 
     result = [
-        {"id": record.id, "name": record.name, "phone": decrypt_text(record.encrypted_phone)}
+        {"id": record.id, "name": record.name, "phone": decrypt_text(record.encrypted_phone), "owner_id": record.owner_id}
         for record in records
     ]
 
@@ -366,6 +401,10 @@ def get_user_record(record_id: int, user: dict = Depends(get_current_user), db: 
     record = db.get(models.UserRecord, record_id)
     if not record:
         return err("Record not found", status_code = 404)
+
+    # only the owner or an admin
+    if user["role"] != "admin" and record.owner_id != user["id"]:
+        return err("You can only view your own data", status_code = 403)
 
     return ok({"id": record.id, "name": record.name, "phone": decrypt_text(record.encrypted_phone)})
 
@@ -425,7 +464,7 @@ def delete_user_record(record_id: int, user: dict = Depends(get_current_user), d
 
     # only the owner or an admin
     if user["role"] != "admin" and record.owner_id != user["id"]:
-        return err("You can only delete your own records", status_code = 403)
+        return err("You can only delete your own data", status_code = 403)
 
     db.delete(record)
     db.commit()
@@ -500,10 +539,30 @@ def create_dns_record(body: DNSRecordCreate, user: dict = Depends(get_current_us
 
     return ok(dns_to_dict(record), status_code = 201)
 
-# list all DNS records (so the client can see ids)
+# list all DNS records (everyone can see them, each row says who owns it)
 @app.get("/api/v1/dns/records")
 def list_dns_records(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     records = db.scalars(select(models.DNSRecord).order_by(models.DNSRecord.id)).all()
+
+    # id -> email lookup, so each row can show its owner's email
+    emails = {u.id: u.email for u in db.scalars(select(models.User)).all()}
+
+    result = []
+    for record in records:
+        row = dns_to_dict(record)
+        row["owner_email"] = emails.get(record.owner_id)
+        result.append(row)
+
+    return ok(result)
+
+# list only MY DNS records (the ones I am allowed to change)
+@app.get("/api/v1/dns/records/mine")
+def list_my_dns_records(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    records = db.scalars(
+        select(models.DNSRecord)
+        .where(models.DNSRecord.owner_id == user["id"])
+        .order_by(models.DNSRecord.id)
+    ).all()
     return ok([dns_to_dict(record) for record in records])
 
 # get one DNS record by id
@@ -558,9 +617,15 @@ def update_dns_record(record_id: int, body: DNSRecordUpdate, user: dict = Depend
 
     changes = body.model_dump(exclude_unset = True)
 
-    merged = {**current, **changes}
-    merged.pop("id")
-    merged.pop("owner")
+    # start from the record's current values, then apply only the fields the user changed
+    merged = {
+        "name": current.name,
+        "type": current.type,
+        "value": current.value,
+        "ttl": current.ttl,
+        "priority": current.priority,
+    }
+    merged.update(changes)
 
     # if it stops being MX, its old priority must go
     if merged["type"] != "MX" and "priority" not in changes:

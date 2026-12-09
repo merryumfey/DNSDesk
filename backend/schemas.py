@@ -25,13 +25,41 @@ class ChangePasswordInput(BaseModel):
     old_password: str = Field(min_length=1)
     new_password: str = Field(min_length=6)
 
+# numbers must start with + and the country code, 7 to 15 digits in total
+# +92 (Pakistan) is the only country with an extra rule: its numbers must have the exact Pakistani mobile length
+def clean_phone(value: str) -> str:
+    # remove the characters people normally type between digit groups
+    cleaned = re.sub(r"[ \-()]", "", value)
+
+    if cleaned.startswith("+92"):
+        # Pakistan: +92, then 3, then 9 more digits (10 digits after +92)
+        if not re.fullmatch(r"\+923\d{9}", cleaned):
+            raise ValueError("Pakistani numbers must look like +92 300 1234567")
+    else:
+        # any other country: + and the country code (not starting with 0), 7 to 15 digits in total
+        if not re.fullmatch(r"\+[1-9]\d{6,14}", cleaned):
+            raise ValueError("Phone must start with + and the country code, 7 to 15 digits, like +44 20 7946 0958")
+
+    return cleaned
+
 class UserRecordCreate(BaseModel):
     name: str = Field(min_length=1)
     phone: str = Field(min_length=1)
 
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, v):
+        return clean_phone(v)
+
 class UserRecordUpdate(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
+
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, v):
+        # phone is optional when updating, so only check it if it was sent
+        return clean_phone(v) if v is not None else v
 
 # ============================================================================================================================
 #                                                       DNS RECORDS
