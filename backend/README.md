@@ -1,4 +1,4 @@
-# DNSDesk Backend Setup Guide
+# DNSDesk Backend 
 This guide helps you set up the DNSDesk backend on your own laptop. Each team member runs their own local PostgreSQL — the database is never shared over the network.
 ### Step 1: Clone the repo
 ```bash

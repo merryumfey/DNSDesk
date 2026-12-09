@@ -1,0 +1,175 @@
+/* =========================================================
+   DNSDesk global styles: dark sage-green theme
+   Styles plain HTML elements, so views need no extra classes
+   ========================================================= */
+
+/* colours and sizes used everywhere; change these to re-theme */
+:root {
+  --bg: #121614;            /* page background: dark grey-green */
+  --card: #1a201c;          /* cards and navbar */
+  --card-soft: #222a25;     /* inputs, table header */
+  --text: #e6ebe4;
+  --muted: #94a094;
+  --accent: #9caf88;        /* sage green */
+  --accent-dark: #869a73;   /* sage green, darker on hover */
+  --accent-text: #141a15;   /* dark text on sage buttons */
+  --border: #2d372f;
+  --danger: #d98b8b;        /* soft dusty red */
+  --success: #9caf88;
+  --radius: 12px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+/* ---------- navigation bar ---------- */
+nav {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 0.9rem 1.5rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+
+nav strong {
+  font-size: 1.25rem;
+  color: var(--accent);
+  margin-right: auto;      /* pushes everything else to the right */
+}
+
+nav a {
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+nav a:hover,
+nav a.router-link-active { color: var(--accent); }   /* current page link */
+
+nav span { font-size: 0.9rem; color: var(--muted); }
+
+/* ---------- page area (the card) ---------- */
+/* `#app > main` is more specific than a plain `main`, so the gap below the navbar cannot be overridden */
+#app > main {
+  width: 100%;               /* take all available width, up to max-width */
+  max-width: 900px;          /* make this bigger for a wider card */
+  margin: 3rem auto;         /* gap between the navbar and the card */
+  padding: 1.8rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  text-align: left;
+
+  /* stack everything in the card with the SAME space between each item */
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+/* remove every default margin inside the card, so only `gap` makes space */
+#app > main > * { margin: 0; }
+
+h1, h2, h3 { color: var(--accent); margin: 0; }
+h2 { font-size: 1.4rem; }
+
+/* ---------- forms ---------- */
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;             /* same spacing between fields as everywhere else */
+  width: 100%;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+input, select {
+  width: 100%;             /* fill the whole row */
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 1rem;
+  background: var(--card-soft);
+  color: var(--text);
+}
+
+input::placeholder { color: #667366; }
+
+input:focus, select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(156, 175, 136, 0.25);
+}
+
+/* ---------- buttons ---------- */
+button {
+  padding: 0.6rem 1.1rem;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+button:hover { background: var(--accent-dark); }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* inside a form, keep the button only as wide as its text (not stretched) */
+form button { align-self: flex-start; }
+
+/* the logout button in the navbar looks lighter */
+nav button {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  padding: 0.35rem 0.8rem;
+}
+nav button:hover { background: var(--danger); color: #1a0505; }
+
+/* ---------- messages ---------- */
+/* colour comes from the views (red for errors, green for success) */
+p { margin: 0; }
+
+/* ---------- records table ---------- */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+th {
+  text-align: left;
+  padding: 0.65rem 0.75rem;
+  background: var(--card-soft);
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+td {
+  padding: 0.65rem 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+tr:hover td { background: #1f2721; }

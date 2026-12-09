@@ -1,0 +1,29 @@
+<!-- ================================================================================================================================= -->
+<!--                                                   INDEX.HTML                                                               -->
+<!-- ================================================================================================================================= -->
+
+<!-- it is the only HTML page the browser ever loads out whole app is drawn into it by JavaScript -->
+
+<!-- WHAT THE BROWSER DOES WITH IT?
+1. It receives this file.
+2. It reaches `<div id="app"></div>`, which is empty at that point.
+3. It reaches the `<script>` line, downloads `/src/main.js` and runs it.
+4. `main.js` mounts the Vue app into `#app`, and the interface appears.
+This is why the `main.js` mount step says `#app`. It refers to this `<div>`.
+-->
+
+<!-- ================================================================================================================================= -->
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DNSDesk</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
