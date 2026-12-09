@@ -40,20 +40,31 @@ async function logout() {
 
 <template>
   <nav>
-    <strong>DNSDesk</strong>
+    <!-- left side: only the brand -->
+    <strong class="brand">DNSDesk</strong>
 
-    <!-- Shown only when logged in -->
+    <!-- right side: the tabs (margin-left: auto in the CSS pushes them to the right) -->
+    <div class="nav-links">
+      <!-- Shown only when logged in -->
+      <template v-if="auth.user">
+        <router-link v-if="auth.user.role === 'admin'" to="/user-data">User Data</router-link>
+        <router-link to="/records">DNS Records</router-link>
+        <router-link to="/my-dns-records">My DNS Records</router-link>
+        <router-link to="/my-data">My Data</router-link>
+        <router-link to="/change-password">Change Password</router-link>
+      </template>
+
+      <!-- Shown only when logged out -->
+      <template v-else>
+        <router-link to="/login">Login</router-link>
+        <router-link to="/register">Register</router-link>
+      </template>
+    </div>
+
+    <!-- logged in only: the user in grey, then Logout at the far right in red -->
     <template v-if="auth.user">
-      <router-link to="/records">Records</router-link>
-      <router-link to="/change-password">Change password</router-link>
-      <span>{{ auth.user.email }} ({{ auth.user.role }})</span>
-      <button @click="logout">Logout</button>
-    </template>
-
-    <!-- Shown only when logged out -->
-    <template v-else>
-      <router-link to="/login">Login</router-link>
-      <router-link to="/register">Register</router-link>
+      <span class="user-info">{{ auth.user.email }} ({{ auth.user.role }})</span>
+      <button class="logout" @click="logout">Logout</button>
     </template>
   </nav>
 
@@ -62,7 +73,4 @@ async function logout() {
   </main>
 </template>
 
-<style>
-nav { display: flex; gap: 1rem; align-items: center; padding: 0.8rem 1rem; border-bottom: 1px solid #ccc; }
-main { padding: 1rem; max-width: 700px; margin: 0 auto; text-align: left; }
-</style>
+
