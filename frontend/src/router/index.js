@@ -20,6 +20,7 @@ import RecordsView from '../views/RecordsView.vue'
 import MyDnsRecordsView from '../views/MyDnsRecordsView.vue'
 import MyDataView from '../views/MyDataView.vue'
 import UserDataView from '../views/UserDataView.vue'
+import SearchView from '../views/SearchView.vue'
 
 const routes = [
   { path: '/', redirect: '/records' },
@@ -27,6 +28,7 @@ const routes = [
   { path: '/register', component: RegisterView },
   { path: '/change-password', component: ChangePasswordView },
   { path: '/records', component: RecordsView },
+  { path: '/search', component: SearchView },
   { path: '/my-dns-records', component: MyDnsRecordsView },
   { path: '/my-data', component: MyDataView },
   { path: '/user-data', component: UserDataView },

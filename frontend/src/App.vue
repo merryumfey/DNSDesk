@@ -49,6 +49,7 @@ async function logout() {
       <template v-if="auth.user">
         <router-link v-if="auth.user.role === 'admin'" to="/user-data">User Data</router-link>
         <router-link to="/records">DNS Records</router-link>
+        <router-link to="/search">Search</router-link> 
         <router-link to="/my-dns-records">My DNS Records</router-link>
         <router-link to="/my-data">My Data</router-link>
         <router-link to="/change-password">Change Password</router-link>

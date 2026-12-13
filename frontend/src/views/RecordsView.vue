@@ -119,7 +119,7 @@ onMounted(async () => {
     <table>
       <thead>
         <tr>
-          <th>Name</th><th>Type</th><th>Value</th><th>TTL</th><th>Priority</th><th>Owner</th>
+          <th>Name</th><th>Type</th><th>Value</th><th>TTL</th><th>Priority</th>
           <th v-if="isAdmin"></th>
         </tr>
       </thead>
@@ -145,7 +145,6 @@ onMounted(async () => {
               <input v-if="editForm.type === 'MX'" v-model="editForm.priority" type="number" min="0" max="65535" />
               <span v-else>-</span>
             </td>
-            <td>{{ r.owner_email }}</td>
             <td>
               <div class="actions">
                 <button @click="saveEdit(r.id)">Save</button>
@@ -172,7 +171,6 @@ onMounted(async () => {
             <td>{{ r.value }}</td>
             <td>{{ r.ttl }}</td>
             <td>{{ r.priority ?? '-' }}</td>
-            <td>{{ r.owner_email }}</td>
             <td v-if="isAdmin">
               <div class="actions">
                 <!-- Edit (pencil icon) -->
